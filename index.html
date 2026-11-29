@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Operation ElGamal · EECE 455</title>
+  <meta name="description" content="An interactive lab on ElGamal encryption and the discrete-log problem. EECE 455 group project.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="web/styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234F46E5'/%3E%3Cpath d='M11 14v-3a5 5 0 0 1 10 0v3' stroke='white' stroke-width='2.5' fill='none'/%3E%3Crect x='8' y='14' width='16' height='12' rx='3' fill='white'/%3E%3C/svg%3E">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/home">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name">ElGamal Lab</span>
+      <span class="brand-course">EECE 455 · Cryptography and Network Security</span>
+    </a>
+    <nav class="nav" id="nav">
+      <a href="#/home" data-nav="home">Home</a>
+      <a href="#/learn" data-nav="learn">Learn</a>
+      <a href="#/missions" data-nav="missions">Missions</a>
+      <a href="#/results" data-nav="results">Results</a>
+    </nav>
+    <div class="topbar-actions">
+      <button class="chip-toggle" id="presenter-toggle" title="Unlock every mission for the live demo">Presenter mode</button>
+      <button class="btn btn-share" id="share-btn"><span class="icon-qr" aria-hidden="true"></span>Share</button>
+    </div>
+  </header>
+
+  <main id="view" class="view" aria-live="polite"></main>
+
+  <!-- Loading screen while Python starts in the browser -->
+  <div class="loader" id="loader">
+    <div class="loader-card">
+      <div class="loader-mark" aria-hidden="true"></div>
+      <h1>Operation ElGamal</h1>
+      <p class="loader-sub">Starting Python in your browser</p>
+      <div class="progress"><div class="progress-bar" id="loader-bar"></div></div>
+      <p class="loader-step" id="loader-step">Downloading the Python runtime…</p>
+      <p class="loader-note">The first visit downloads Python (about 10 MB). Later visits are much faster.</p>
+    </div>
+  </div>
+
+  <!-- Share / QR code -->
+  <div class="modal" id="share-modal" hidden>
+    <div class="modal-card share-card" role="dialog" aria-modal="true" aria-labelledby="share-title">
+      <button class="modal-close" data-close aria-label="Close">×</button>
+      <p class="kicker">Open it on your own device</p>
+      <h2 id="share-title">Scan to follow along</h2>
+      <div class="qr" id="qr"></div>
+      <div class="share-url"><code id="share-url"></code><button class="btn btn-ghost btn-sm" id="copy-url">Copy link</button></div>
+      <p class="muted small">Works on phones and laptops, on any network. Everything runs in your own browser.</p>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="web/qrcode.js"></script>
+  <script src="web/app.js"></script>
+</body>
+</html>
