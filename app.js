@@ -354,7 +354,6 @@ class MissionScreen {
     this.alive = true;
     this.moods = { alice: 'happy', bob: 'happy', eve: 'happy' };
     this.bubble = null;
-    this.mathOpen = MissionScreen.mathOpen || false;
     const r = call('start_level', n);
     if (!r.ok) {
       toast(r.error);
@@ -382,22 +381,20 @@ class MissionScreen {
         <div class="head-actions">
           <span class="stars-now" id="stars-now"></span>
           <button class="btn btn-sm btn-amber" id="hint-btn"></button>
-          <button class="btn btn-sm btn-ghost" id="math-btn">Show the math</button>
           <button class="btn btn-sm btn-ghost" id="restart-btn">Start over</button>
-          <a class="btn btn-sm btn-ghost" href="#/missions">Missions</a>
+          <a class="btn btn-sm btn-ghost head-missions" href="#/missions">Missions</a>
         </div>
       </div>
-      <div class="mission-layout ${this.mathOpen ? 'math-open' : ''}" id="layout">
+      <div class="mission-layout" id="layout">
         <div class="card stage" id="stage">
           <svg class="channel" id="channel"></svg>
           <div id="actors"></div>
           <div id="bubble-slot"></div>
           <div id="counter-slot"></div>
           <div id="fx"></div>
-          <div id="info-slot"></div>
           <div id="win-slot"></div>
         </div>
-        <aside class="card math"><div class="math-inner" id="math"></div></aside>
+        <div id="info-slot" class="info-slot"></div>
       </div>
       <div class="action-bar">
         <div id="hint-slot"></div>
@@ -405,7 +402,6 @@ class MissionScreen {
         <div class="actions" id="actions"></div>
       </div>`;
     $('#hint-btn').onclick = () => this.useHint();
-    $('#math-btn').onclick = () => this.toggleMath();
     $('#restart-btn').onclick = () => { route(); };
     this.stage = $('#stage');
     this.ro = new ResizeObserver(() => this.layoutStage());
@@ -473,6 +469,17 @@ class MissionScreen {
     else pos += `left:50%;transform:translateX(-50%);`;
     slot.innerHTML = `<div class="bubble ${who} ${tail} ${tone}" style="${pos}${animate ? '' : 'animation:none'}">
       <span class="who">${NAMES[who]}</span>${esc(text)}</div>`;
+    this.fitStage();
+  }
+
+  fitStage() {
+    /* Phones: grow the stage so the speech bubble never runs off the top. */
+    if (!window.matchMedia('(max-width: 680px)').matches) { this.stage.style.height = ''; return; }
+    const bub = $('#bubble-slot .bubble');
+    if (!bub) return;
+    const need = Math.ceil(bub.offsetHeight + (this.g.h - this.g.top) + 30);
+    const want = Math.max(300, need);
+    if (Math.abs(this.stage.clientHeight - want) > 4) this.stage.style.height = `${want}px`;
   }
 
   // ---- actions ---------------------------------------------------------
@@ -520,6 +527,39 @@ class MissionScreen {
   }
   next() { if (this.beat + 1 < this.plan.length) this.go(this.beat + 1); }
 
+  // Number cards shared by the small-number missions (1-3).
+  cardKeys() {
+    const G = this.L.group;
+    this.info("Bob's keys", [['p · prime', fmt(G.p), 'public'], ['g · generator', String(G.g), 'public'],
+      ['y = gˣ mod p', fmt(this.L.y), 'public'], ['x · private key', 'hidden', 'secret'],
+      ['possible x', (Number(G.order) - 1).toLocaleString(), '']]);
+  }
+  firstBlock() { const ct = S.level.ciphertext; return ct && ct.blocks ? ct.blocks[0] : null; }
+  cardSent() {
+    const ct = S.level.ciphertext, b = this.firstBlock();
+    if (!b) return;
+    this.info("Alice's ciphertext", [['k · random', 'kept secret', 'secret'], ['c₁ = gᵏ mod p', fmt(b[0]), 'sent'],
+      ['Z = yᵏ mod p · mask', 'kept secret', 'secret'], ['c₂ = m·Z mod p', fmt(b[1]), 'sent'],
+      ['pairs sent', `${ct.count} × (c₁, c₂)`, 'sent']]);
+  }
+  cardEveSees() {
+    const G = this.L.group, b = this.firstBlock();
+    this.info('What Eve sees', [['p', fmt(G.p), 'public'], ['g', String(G.g), 'public'], ['y', fmt(this.L.y), 'public'],
+      ['(c₁, c₂)', b ? `(${fmt(b[0])}, ${fmt(b[1])})` : '–', 'sent'], ['x', '? find it', 'secret']]);
+  }
+  cardEveDecrypts(x, text, extra = []) {
+    const G = this.L.group, p = Number(G.p), b = this.firstBlock();
+    const rows = [...extra, ['x · found', fmt(x), 'secret'],
+      ['check gˣ mod p', `${G.g}${supNum(x)} mod ${p} = ${fmt(this.L.y)} ✓`, 'public']];
+    if (b) {
+      const c1 = Number(b[0]), c2 = Number(b[1]), Z = modPowNum(c1, x, p), Zi = modPowNum(Z, p - 2, p);
+      rows.push(['Z = c₁ˣ mod p', `${c1}${supNum(x)} mod ${p} = ${Z}`, 'secret'], ['Z⁻¹ mod p', String(Zi), 'secret'],
+        ['m = c₂·Z⁻¹ mod p', `${c2}·${Zi} mod ${p} = ${Number((BigInt(c2) * BigInt(Zi)) % BigInt(p))}`, 'result']);
+    }
+    if (text !== undefined) rows.push(['message', `"${text}"`, 'result']);
+    this.info('Eve opens the letter', rows);
+  }
+
   // ---- header, hints, math panel ---------------------------------------
   refresh() {
     const L = S.level;
@@ -529,16 +569,6 @@ class MissionScreen {
     const hb = $('#hint-btn');
     hb.textContent = `Hint (${L.hints_left} left)`;
     hb.disabled = !L.hints_left || L.won;
-    $('#math-btn').classList.toggle('on', this.mathOpen);
-    $('#math-btn').textContent = this.mathOpen ? 'Hide the math' : 'Show the math';
-    if (this.mathOpen) this.drawMath();
-  }
-
-  toggleMath() {
-    this.mathOpen = MissionScreen.mathOpen = !this.mathOpen;
-    $('#layout').classList.toggle('math-open', this.mathOpen);
-    this.refresh();
-    setTimeout(() => this.layoutStage(), 380);
   }
 
   useHint() {
@@ -548,48 +578,6 @@ class MissionScreen {
     const text = (HINTS[this.n] || [])[i] || r.outcome.message;
     $('#hint-slot').innerHTML = `<div class="hint-banner">Hint: ${esc(text)} <span class="muted">(costs a star)</span></div>`;
     this.refresh();
-  }
-
-  drawMath() {
-    const L = S.level, G = L.group;
-    const chip = (name, value, kind, badge) => `<div class="vchip ${kind}"><span class="stripe"></span><div class="body">
-      <div class="top"><span>${name}</span><span class="badge">${badge || kind.toUpperCase()}</span></div>
-      <div class="val">${esc(value)}</div></div></div>`;
-    let html = `<h3>The math <span class="muted small">${G.toy ? `${G.bits}-bit prime` : `${G.bits}-bit · RFC 7919`}</span></h3>
-      <h4>Public parameters</h4>
-      ${chip('p · the prime modulus', fmt(G.p), 'public')}
-      ${chip('g · the generator', G.g, 'public')}
-      ${chip("y = gˣ mod p · Bob's public key", L.y ? fmt(L.y) : 'not made yet', 'public')}
-      <h4>Bob's private key</h4>
-      ${L.eve_x ? chip('x · recovered by Eve', fmt(L.eve_x), 'found', 'FOUND') : chip('x · never sent', 'hidden', 'secret')}
-      <h4>On the wire</h4>`;
-    const ct = L.ciphertext;
-    if (!ct) html += '<p class="muted small">Nothing sent yet.</p>';
-    else if (ct.kind === 'hybrid') {
-      html += chip('c₁ = gᵏ mod p', fmt(ct.c1), 'sent');
-      html += `<p class="formula">HKDF(Z = yᵏ) → AES-256 key · AES-GCM ciphertext:</p>
-        <div class="bytes">${ct.bytes.map((b, i) => `<span class="${ct.changed.includes(i) ? 'changed' : ''}">${b}</span>`).join('')}<span>…</span></div>
-        <p class="muted small">${ct.length.toLocaleString()} bytes + 16-byte seal${L.tampered ? ' · <b style="color:var(--bad)">Eve changed the red byte</b>' : ''}</p>`;
-    } else {
-      html += '<p class="formula">c₁ = gᵏ mod p · c₂ = m · yᵏ mod p</p>';
-      ct.blocks.slice(0, G.toy ? 3 : 1).forEach(([c1, c2], i) => {
-        html += chip(`block ${i + 1} · (c₁, c₂)`, G.toy ? `(${fmt(c1)}, ${fmt(c2)})` : `c₁ = ${fmt(c1)}`, 'sent');
-      });
-      if (ct.count > (G.toy ? 3 : 1)) html += `<p class="muted small">… ${ct.count - (G.toy ? 3 : 1)} more blocks (${ct.count} in all)</p>`;
-    }
-    if (L.search) {
-      const r = L.search;
-      html += `<h4>Brute force</h4><p class="small">${r.attempts.toLocaleString()} keys tested in ${esc(r.elapsed_text)}${r.rate ? ` (${Math.round(r.rate).toLocaleString()} keys/s)` : ''}.</p>`;
-    }
-    if (L.estimate) html += `<h4>Brute-force estimate</h4><p class="small">${esc(L.estimate.summary)}</p>`;
-    if (L.notebook.length) {
-      html += `<h4>Eve's notebook</h4><ul class="note-list">${L.notebook.map((o) =>
-        `<li><span class="${o.ok ? 'ok' : 'no'}">${o.ok ? '✓' : '✗'}</span><span>${esc(o.message)}</span></li>`).join('')}</ul>`;
-    }
-    if (L.hints_shown.length) {
-      html += `<h4>Hints (team guide wording)</h4><ul class="note-list">${L.hints_shown.map((h) => `<li><span>•</span><span>${esc(h)}</span></li>`).join('')}</ul>`;
-    }
-    $('#math').innerHTML = html;
   }
 
   // ---- animations ------------------------------------------------------
@@ -664,12 +652,13 @@ class MissionScreen {
       3: `Now my clock has ${p} hours, and my secret is brand-new and random. That makes 65,061 possible secrets, and no clues this time!`,
     }[this.n];
     this.say('bob', text);
+    this.cardKeys();
     this.actions([['Next →', () => this.next(), 'bob']]);
   }
 
   beat_alice_sends() {
     this.say('alice', "I'm Alice! I wrote Bob a secret message. I'll lock it with Bob's lock number and send it.");
-    this.actions([['Send it →', async () => { this.busy(true); await this.fly('normal'); this.next(); }, 'alice']]);
+    this.actions([['Send it →', async () => { this.busy(true); await this.fly('normal'); this.cardSent(); await sleep(this.firstBlock() ? 1600 : 0); this.next(); }, 'alice']]);
   }
 
   beat_eve_guess() {
@@ -677,9 +666,12 @@ class MissionScreen {
     this.say('eve', this.n === 1
       ? `I copied the locked letter. To open it I need Bob's private key x. I know y = ${y}, so I need the x where ${G.g}ˣ mod ${G.p} = ${y}. The table below lists every x. Find ${y}!`
       : `Now the table has ${(Number(G.order) - 1).toLocaleString()} rows. Find the x where ${G.g}ˣ mod ${G.p} = ${y}. Too many to scan? Press Hint to read a note Bob left lying around.`);
+    this.cardEveSees();
     this.powerTable();
-    this.actions([['Check x →', () => this.guess(this.input.value), 'eve']], '');
-    this.input.placeholder = 'type x';
+    const buttons = [['Check x →', () => this.guess(this.input.value), 'eve']];
+    if (this.n === 2) buttons.push(['Let the computer search', () => this.tableSearch(), 'ghost']);
+    this.actions(buttons, '');
+    this.input.placeholder = 'x = ?';
     this.input.type = 'number';
     this.input.classList.add('x-input');
     this.input.onkeydown = (e) => { if (e.key === 'Enter') this.guess(this.input.value); };
@@ -712,12 +704,49 @@ class MissionScreen {
     this.say('eve', `Not that one: ${G.g}${supNum(o.value.x)} mod ${G.p} = ${o.value.computed_y}, not ${fmt(this.L.y)}. Look again!`, 'sad', 'oops');
   }
 
+  async tableSearch() {
+    /* Optional in Mission 2: walk the power table row by row until g^x = y. */
+    const G = this.L.group, p = Number(G.p), g = Number(G.g), y = Number(this.L.y), n = Number(G.order) - 1;
+    this.busy(true);
+    if (this.input) this.input.disabled = true;
+    this.bubble = null; this.drawBubble(false);
+    const t0 = performance.now();
+    let v = 1, x = 0, prev = null;
+    for (x = 1; x <= n; x++) {
+      if (!this.alive) return;
+      v = (v * g) % p;
+      const cell = $(`.pcell[data-x="${x}"]`);
+      if (prev) prev.classList.remove('scan');
+      if (cell) {
+        cell.classList.add('scan'); prev = cell;
+        const grid = cell.parentElement;   // scroll inside the table only, never the page
+        if (cell.offsetTop + cell.offsetHeight > grid.scrollTop + grid.clientHeight) grid.scrollTop = cell.offsetTop - grid.clientHeight / 2;
+      }
+      this.setCounter(`Testing x = ${x}`, `of ${n} rows · looking for y = ${y}`, x / n,
+        `${g}${supNum(x)} mod ${p} = ${v} ${v === y ? '<b class="hit">✓ match!</b>' : '<span class="miss">✗</span>'}`);
+      if (v === y) break;
+      await sleep(28);
+    }
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    if (prev) { prev.classList.remove('scan'); prev.classList.add('found'); }
+    await sleep(900);
+    $('#counter-slot').innerHTML = '';
+    if (this.input) { this.input.disabled = false; this.input.value = x; }
+    this.searched = { x, secs };
+    this.guess(x);
+  }
+
   beat_eve_open() {
-    this.say('eve', `Yes! ${this.L.eve_x} makes the lock number ${fmt(this.L.y)}. So Bob's secret number is ${this.L.eve_x}. Now I can open the letter!`, 'happy', 'good');
+    const viaSearch = this.searched ? [['rows tested', `${this.searched.x} in ${this.searched.secs} s`, '']] : [];
+    this.say('eve', this.searched
+      ? `My computer checked ${this.searched.x} rows in ${this.searched.secs} seconds and found it: x = ${this.L.eve_x}. Now I can open the letter!`
+      : `Yes! ${this.L.eve_x} makes the lock number ${fmt(this.L.y)}. So Bob's secret number is ${this.L.eve_x}. Now I can open the letter!`, 'happy', 'good');
+    this.cardEveDecrypts(Number(this.L.eve_x), undefined, viaSearch);
     this.actions([['Open the letter →', () => {
       const o = this.act('eve_decrypt');
       if (o && o.ok) {
         this.moods.alice = 'surprised'; this.moods.bob = 'surprised';
+        this.cardEveDecrypts(Number(this.L.eve_x), o.value, viaSearch);
         this.say('eve', `I opened it! It says:\n"${o.value}"`, 'happy', 'good');
         this.actions();
       }
@@ -725,6 +754,7 @@ class MissionScreen {
   }
 
   beat_eve_search() {
+    this.cardEveSees();
     this.say('eve', '65,061 numbers is way too many to test by hand. But my computer can test them all, one after another!');
     this.actions([['Let the computer try →', () => this.search(), 'eve']]);
   }
@@ -755,6 +785,9 @@ class MissionScreen {
     const found = this.act('eve_decrypt');
     await sleep(400);
     $('#counter-slot').innerHTML = '';
+    this.cardEveDecrypts(Number(res.x), found ? found.value : undefined,
+      [['keys tested', res.attempts.toLocaleString(), ''], ['time', res.elapsed_text, ''],
+        ...(res.rate ? [['speed', `${Math.round(res.rate).toLocaleString()} keys/s`, '']] : [])]);
     this.say('eve', `Found it! Bob's secret is ${fmt(res.x)}. My computer tested ${res.attempts.toLocaleString()} numbers in just ${res.elapsed_text}.\nThe letter says: "${found ? found.value : '?'}"`, 'happy', 'good');
     this.actions();
   }
@@ -765,7 +798,10 @@ class MissionScreen {
       this.actions([["Make Bob's keys →", () => {
         const o = this.act('generate_keys', [], 'bob');
         if (!o) return;
-        this.say('bob', `Done! My public key is now ${S.level.y_digits} digits long. (Press "Show the math" to see it.)`, 'happy', 'good');
+        const G5 = this.L.group;
+        this.info("Bob's keys", [['p', `${G5.bits.toLocaleString()}-bit prime`, 'public'], ['g', String(G5.g), 'public'],
+          ['y = gˣ mod p', fmt(S.level.y), 'public'], ['x · private key', 'hidden', 'secret']]);
+        this.say('bob', `Done! My public key is now ${S.level.y_digits} digits long. It is in the card on the left.`, 'happy', 'good');
         this.actions([['Next →', () => this.next(), 'bob']]);
       }, 'bob']]);
       return;
@@ -808,7 +844,13 @@ class MissionScreen {
     this.actions([['Lock & send the letter →', async () => {
       const o = this.act('alice_encrypt', [letter], 'alice');
       if (!o) return;
-      this.busy(true); await this.fly('super'); this.next();
+      this.busy(true); await this.fly('super');
+      const ct = S.level.ciphertext;
+      this.info('Super-lock ciphertext', [['c₁ = gᵏ mod p', fmt(ct.c1), 'sent'], ['Z = yᵏ mod p', 'kept secret', 'secret'],
+        ['AES key = HKDF(Z)', '256 bits, secret', 'secret'], ['cipher', 'AES-256-GCM', ''],
+        ['ciphertext', `${ct.length.toLocaleString()} bytes`, 'sent'], ['seal (GCM tag)', '16 bytes', 'sent']]);
+      await sleep(1600);
+      this.next();
     }, 'alice']]);
   }
 
@@ -823,6 +865,8 @@ class MissionScreen {
       if (!o) return;
       let first = (o.value || '').split('\n')[0];
       if (first.length > 60) first = `${first.slice(0, 60)}…`;
+      if (this.n === 5) this.info('Bob opens the super lock', [['Z = c₁ˣ mod p', 'rebuilt with x', 'secret'],
+        ['AES key = HKDF(Z)', 'same key as Alice', 'secret'], ['seal check', 'valid ✓', 'result'], ['message', `"${first}"`, 'result']]);
       if (this.n === 4) this.info('Bob decrypts', [['Z = c₁ˣ mod p', 'rebuilt with x', 'secret'], ['m = c₂·Z⁻¹ mod p', `"${first}"`, 'result'], ['time', `${ms.toFixed(0)} ms`, '']]);
       this.say('bob', this.n === 4 ? `It took me ${ms.toFixed(0)} milliseconds. The message is:\n"${first}"` : `I can read it:\n"${first}"`, 'happy', 'good');
       this.actions([['Next →', () => this.next(), 'bob']]);
@@ -885,7 +929,12 @@ class MissionScreen {
     this.actions([['Change one letter →', async () => {
       const o = this.act('tamper', [0]);
       if (!o) return;
-      this.busy(true); await this.fly('tamper'); this.next();
+      this.busy(true); await this.fly('tamper');
+      const ct = S.level.ciphertext;
+      this.info('Eve changes the letter', [['first bytes', ct.bytes.slice(0, 6).join(' '), 'sent'],
+        ['changed byte', `#${(ct.changed[0] ?? 0) + 1}`, 'secret'], ['c₁', 'untouched', 'sent'], ['seal (GCM tag)', 'not updated', 'secret']]);
+      await sleep(1400);
+      this.next();
     }, 'eve']]);
   }
 
@@ -896,6 +945,8 @@ class MissionScreen {
       if (!o) return;
       if (o.ok) { this.say('bob', `I can read it: "${o.value.slice(0, 60)}"`, 'happy', 'good'); this.actions(); return; }
       this.moods.eve = 'sad';
+      this.info('Bob checks the seal', [['AES key = HKDF(c₁ˣ)', 'rebuilt', 'secret'], ['GCM tag', 'does not match ✗', 'secret'],
+        ['result', 'letter rejected', 'secret']]);
       this.say('bob', 'Someone changed this letter! The seal is broken, so I will not trust it. Nice try, Eve!', 'sad', 'oops');
       this.actions();
     }, 'bob']]);

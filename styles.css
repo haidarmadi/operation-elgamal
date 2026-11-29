@@ -330,7 +330,7 @@ h1, h2, h3 { letter-spacing: -.02em; margin: 0; }
 .ptable { padding: 14px 16px; }
 .ptable-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
-.pgrid.big { max-height: 230px; overflow-y: auto; padding-right: 4px; }
+.pgrid.big { max-height: 230px; overflow-y: auto; padding-right: 4px; position: relative; }
 .pcell { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 6px 9px; border-radius: 9px; border: 1px solid var(--line); background: #FAFBFD; font: 12px var(--mono); color: var(--muted); cursor: pointer; transition: all .15s; }
 .pcell b { font-size: 14px; color: var(--text); }
 .pcell:hover { border-color: var(--eve); background: #FFF7ED; }
@@ -346,3 +346,57 @@ h1, h2, h3 { letter-spacing: -.02em; margin: 0; }
 .ticker { margin-top: 10px; font: 13px var(--mono); color: var(--muted); min-height: 18px; }
 .ticker .hit { color: var(--good); } .ticker .miss { color: var(--bad); }
 @media (max-width: 680px) { .info-card { position: static; width: auto; margin: 10px; } }
+
+/* ---------- v3: number card beside every mission, phone layout ---------- */
+.mission-layout { display: block; position: relative; }
+.info-slot:empty { display: none; }
+.info-slot .info-card { top: 14px; left: 14px; }
+.pcell.scan { border-color: var(--eve); background: #FFEDD5; color: var(--text); }
+.pcell.found { border-color: var(--good); background: var(--good-bg); color: var(--text); box-shadow: 0 0 0 3px rgba(5, 150, 105, .15); }
+input:disabled { opacity: .6; }
+html { -webkit-text-size-adjust: 100%; }
+.btn, .pcell, .nav a { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+
+@media (max-width: 680px) {
+  body { padding-bottom: env(safe-area-inset-bottom); }
+  .topbar { padding-top: max(8px, env(safe-area-inset-top)); }
+  .brand-name, .brand span { font-size: 16px; }
+  .hero { padding-top: 10px; }
+  .hero .lead { font-size: 16px; }
+  .hero-scene { height: 130px; margin: 20px auto 0; }
+  .hero-actions { margin-top: 14px; }
+
+  /* mission header: one tidy row */
+  .page-head { margin-bottom: 12px; gap: 8px; }
+  .page-head h1 { font-size: 22px; }
+  .head-missions { display: none !important; }
+  .head-actions { width: 100%; align-items: center; }
+  .head-actions .stars-now { margin-right: auto; }
+
+  /* the stage hugs its content; the number card sits under it */
+  .stage { height: 300px; transition: height .25s var(--ease); }
+  .bubble { font-size: 14px; line-height: 1.45; padding: 12px 14px; }
+  .info-slot .info-card { position: static; width: auto; margin: 12px 0 0; }
+  .info-row { font-size: 12.5px; }
+  .info-row span { white-space: normal; }
+
+  /* buttons pinned to the bottom of the screen, always in reach */
+  .view.mission-view, .view { padding-bottom: 120px; }
+  .actions:not(:empty) {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    padding: 12px 14px calc(12px + env(safe-area-inset-bottom));
+    background: rgba(255, 255, 255, .94); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    border-top: 1px solid var(--line); box-shadow: 0 -6px 20px rgba(17, 24, 39, .06);
+    flex-wrap: nowrap;
+  }
+  .actions .btn-lg { flex: 1 1 auto; padding: 13px 14px; font-size: 15px; min-width: 0; }
+  .actions input { flex: 1 1 90px; min-width: 0; }
+  .x-input { width: 90px !important; flex: 0 0 90px !important; }
+  .actions:has(.x-input) { flex-wrap: wrap; }
+  .actions:has(.x-input) .btn-ghost { flex-basis: 100%; order: 3; padding: 10px; }
+  .pgrid { grid-template-columns: repeat(3, 1fr); }
+  .pgrid.big { max-height: 300px; }
+  .pcell { padding: 9px 8px; }
+  .action-bar { margin-top: 12px; }
+  .counter { left: 10px; right: 10px; transform: none; width: auto; }
+}
