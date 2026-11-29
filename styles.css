@@ -324,3 +324,25 @@ h1, h2, h3 { letter-spacing: -.02em; margin: 0; }
 /* closed math panel: no stray border; disabled buttons always grey */
 .mission-layout:not(.math-open) .math { border-width: 0; box-shadow: none; }
 .btn:disabled, .btn[disabled] { background: #EEF0F4 !important; color: var(--faint) !important; box-shadow: none !important; transform: none !important; cursor: default; }
+
+/* power table (missions 1-2), number card and brute-force ticker */
+.extra-slot { width: 100%; max-width: 1000px; }
+.ptable { padding: 14px 16px; }
+.ptable-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
+.pgrid.big { max-height: 230px; overflow-y: auto; padding-right: 4px; }
+.pcell { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 6px 9px; border-radius: 9px; border: 1px solid var(--line); background: #FAFBFD; font: 12px var(--mono); color: var(--muted); cursor: pointer; transition: all .15s; }
+.pcell b { font-size: 14px; color: var(--text); }
+.pcell:hover { border-color: var(--eve); background: #FFF7ED; }
+.pcell.tried { opacity: .45; text-decoration: line-through; }
+.x-input { width: 140px !important; text-align: center; font-family: var(--mono) !important; font-size: 18px !important; }
+.info-card { position: absolute; z-index: 4; top: 14px; left: 14px; width: min(300px, 46%); padding: 12px 14px; border-radius: 12px; background: rgba(255, 255, 255, .94); border: 1px solid var(--line); box-shadow: var(--shadow); animation: pop .35s var(--ease); }
+.info-card .kicker { margin-bottom: 6px; }
+.info-row { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-bottom: 1px dashed var(--line); font-size: 12px; }
+.info-row:last-child { border-bottom: 0; }
+.info-row span { color: var(--muted); white-space: nowrap; }
+.info-row b { font-family: var(--mono); font-size: 12px; text-align: right; word-break: break-all; }
+.info-row b.public { color: var(--public); } .info-row b.secret { color: var(--secret); } .info-row b.sent { color: var(--sent); } .info-row b.result { color: var(--bob); }
+.ticker { margin-top: 10px; font: 13px var(--mono); color: var(--muted); min-height: 18px; }
+.ticker .hit { color: var(--good); } .ticker .miss { color: var(--bad); }
+@media (max-width: 680px) { .info-card { position: static; width: auto; margin: 10px; } }

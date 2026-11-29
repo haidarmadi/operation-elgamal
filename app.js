@@ -16,6 +16,8 @@ const PYODIDE_URL = params.get('pyodide') || `https://cdn.jsdelivr.net/pyodide/v
 const PY_FILES = ['key_generation.py', 'encryption.py', 'decryption.py', 'hybrid_encryption.py',
   'hybrid_decryption.py', 'missions.py', 'attacker.py', 'game_engine.py', 'bridge.py'];
 const SEARCH_CHUNK = 400;
+const SEARCH_CHUNK_VISIBLE = 90;   // Mission 3: keys per animation frame, so the search is watchable
+const SEARCH_DELAY_MS = 16;
 
 // Words shown in the missions (same story as the desktop version).
 const TITLES = { 1: 'Tiny Numbers', 2: 'Bigger Numbers', 3: 'Computer Power', 4: 'Giant Numbers', 5: 'The Super Lock' };
@@ -34,12 +36,12 @@ const LESSONS = {
   5: 'The super lock is fast for long letters, and its seal shows when someone changed the letter.',
 };
 const HINTS = {
-  1: ['Each number makes a different lock number. The right one makes 8.',
-    'Just try them! The game tells you what each one makes.',
-    'Psst... the answer is 6.'],
-  2: ["Bob's note says: \"My secret is a multiple of 7 between 100 and 150.\" All four choices fit, so test them.",
-    'The right one makes the lock number 66.',
-    'Psst... it is 7 × 18 = 126.'],
+  1: ['Find the value 8 (Bob\'s y) in the right-hand side of the table.',
+    'The x written next to 8 is Bob\'s private key. Type it in and press Check.',
+    'The answer is x = 6.'],
+  2: ["Bob's leaked note: \"My secret is a multiple of 7 between 100 and 150.\" Only look at those rows of the table.",
+    'You are looking for the row whose value is 66 (Bob\'s y).',
+    'It is x = 7 × 18 = 126.'],
   3: ['65,061 numbers is too many for you, but easy for a computer.', 'Press "Let the computer try".'],
   4: ['The lock number has 925 digits. Think how many secrets that makes!',
     'Follow the big button: Bob makes keys, Alice sends, Bob opens, then Eve tries.'],
@@ -49,7 +51,7 @@ const PLAN = {
   1: ['bob_hello', 'alice_sends', 'eve_guess', 'eve_open'],
   2: ['bob_hello', 'alice_sends', 'eve_guess', 'eve_open'],
   3: ['bob_hello', 'alice_sends', 'eve_search'],
-  4: ['bob_keys', 'alice_types', 'bob_opens', 'eve_estimate'],
+  4: ['bob_keys', 'alice_types', 'alice_sent', 'bob_opens', 'eve_attack'],
   5: ['bob_keys', 'alice_long', 'bob_opens', 'eve_tamper', 'bob_rejects'],
 };
 const NAMES = { alice: 'Alice', bob: 'Bob', eve: 'Eve' };
@@ -70,6 +72,14 @@ function fmt(n) {
   if (s.length <= 9) return Number(s).toLocaleString('en-US');
   if (s.length <= 20) return s;
   return `${s.slice(0, 8)}…${s.slice(-8)} (${s.length} digits)`;
+}
+
+const SUPS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+function supNum(n) { return String(n).replace(/[0-9]/g, (d) => SUPS[d]).replace('-', '⁻'); }
+function modPowNum(b, e, m) {
+  let r = 1n, base = BigInt(b) % BigInt(m), ex = BigInt(e); const M = BigInt(m);
+  while (ex > 0n) { if (ex & 1n) r = (r * base) % M; base = (base * base) % M; ex >>= 1n; }
+  return Number(r);
 }
 
 function starsFor(points) {
@@ -384,12 +394,14 @@ class MissionScreen {
           <div id="bubble-slot"></div>
           <div id="counter-slot"></div>
           <div id="fx"></div>
+          <div id="info-slot"></div>
           <div id="win-slot"></div>
         </div>
         <aside class="card math"><div class="math-inner" id="math"></div></aside>
       </div>
       <div class="action-bar">
         <div id="hint-slot"></div>
+        <div id="extra-slot" class="extra-slot"></div>
         <div class="actions" id="actions"></div>
       </div>`;
     $('#hint-btn').onclick = () => this.useHint();
@@ -499,7 +511,13 @@ class MissionScreen {
     return r.outcome;
   }
 
-  go(i) { this.beat = i; $('#hint-slot').innerHTML = ''; this[`beat_${this.plan[i]}`](); }
+  go(i) { this.beat = i; $('#hint-slot').innerHTML = ''; $('#extra-slot').innerHTML = ''; this[`beat_${this.plan[i]}`](); }
+
+  info(title, rows) {
+    /* A small card of numbers in the top-left corner of the stage. rows: [label, value, kind] */
+    $('#info-slot').innerHTML = `<div class="info-card"><p class="kicker">${esc(title)}</p>${rows.map(([l, v, k]) =>
+      `<div class="info-row"><span>${esc(l)}</span><b class="${k || ''}">${esc(v)}</b></div>`).join('')}</div>`;
+  }
   next() { if (this.beat + 1 < this.plan.length) this.go(this.beat + 1); }
 
   // ---- header, hints, math panel ---------------------------------------
@@ -631,9 +649,10 @@ class MissionScreen {
     requestAnimationFrame(frame);
   }
 
-  setCounter(main, sub, progress) {
+  setCounter(main, sub, progress, ticker = '') {
     $('#counter-slot').innerHTML = `<div class="counter" style="animation:none"><div class="big">${esc(main)}</div>
-      <div class="sub">${esc(sub)}</div><div class="bar"><div style="width:${Math.max(2, progress * 100)}%"></div></div></div>`;
+      <div class="sub">${esc(sub)}</div><div class="bar"><div style="width:${Math.max(progress > 0 ? 1 : 0.4, progress * 100)}%"></div></div>
+      ${ticker ? `<div class="ticker">${ticker}</div>` : ''}</div>`;
   }
 
   // ---- the story beats ---------------------------------------------------
@@ -654,19 +673,43 @@ class MissionScreen {
   }
 
   beat_eve_guess() {
+    const G = this.L.group, y = this.L.y;
     this.say('eve', this.n === 1
-      ? "Psst! I'm Eve the spy, and that's you! I copied the locked letter. To open it I need Bob's secret number. It's one of these. Test one!"
-      : '465 secrets is a lot to test by hand! I picked four likely ones. Test them. Stuck? Press Hint to read a note I found.');
-    this.actions(this.L.candidates.map((c) => [`Try ${c}`, (b) => this.guess(c, b), 'eve']));
+      ? `I copied the locked letter. To open it I need Bob's private key x. I know y = ${y}, so I need the x where ${G.g}ˣ mod ${G.p} = ${y}. The table below lists every x. Find ${y}!`
+      : `Now the table has ${(Number(G.order) - 1).toLocaleString()} rows. Find the x where ${G.g}ˣ mod ${G.p} = ${y}. Too many to scan? Press Hint to read a note Bob left lying around.`);
+    this.powerTable();
+    this.actions([['Check x →', () => this.guess(this.input.value), 'eve']], '');
+    this.input.placeholder = 'type x';
+    this.input.type = 'number';
+    this.input.classList.add('x-input');
+    this.input.onkeydown = (e) => { if (e.key === 'Enter') this.guess(this.input.value); };
   }
 
-  guess(c, button) {
-    const o = this.act('eve_check_key', [c]);
+  powerTable() {
+    /* Every x with g^x mod p. Clicking a cell copies its x into the box. */
+    const G = this.L.group, p = Number(G.p), g = Number(G.g), n = Number(G.order) - 1;
+    let v = 1, cells = '';
+    for (let x = 1; x <= n; x++) {
+      v = (v * g) % p;
+      cells += `<button class="pcell" data-x="${x}"><span>x = ${x}</span><b>${v}</b></button>`;
+    }
+    $('#extra-slot').innerHTML = `<div class="card ptable"><div class="ptable-head"><b>Power table: ${g}ˣ mod ${p}</b>
+      <span class="muted small">Look for y = ${this.L.y} on the right of a cell. Click a cell to use its x.</span></div>
+      <div class="pgrid ${n > 100 ? 'big' : ''}">${cells}</div></div>`;
+    $('#extra-slot').querySelectorAll('.pcell').forEach((c) => {
+      c.onclick = () => { if (this.input) { this.input.value = c.dataset.x; this.input.focus(); } };
+    });
+  }
+
+  guess(value) {
+    if (String(value).trim() === '') { this.say('eve', 'Type a value of x first.', 'sad', 'oops'); return; }
+    const o = this.act('eve_check_key', [String(value)]);
     if (!o) return;
     if (o.ok) { this.go(this.plan.indexOf('eve_open')); return; }
-    button.disabled = true;
-    button.classList.add('tried');
-    this.say('eve', `Nope! ${c} makes the lock number ${o.value.computed_y}, not ${fmt(this.L.y)}. Try another one!`, 'sad', 'oops');
+    const G = this.L.group;
+    const cell = $(`.pcell[data-x="${o.value.x}"]`);
+    if (cell) cell.classList.add('tried');
+    this.say('eve', `Not that one: ${G.g}${supNum(o.value.x)} mod ${G.p} = ${o.value.computed_y}, not ${fmt(this.L.y)}. Look again!`, 'sad', 'oops');
   }
 
   beat_eve_open() {
@@ -687,21 +730,26 @@ class MissionScreen {
   }
 
   async search() {
-    const r = JSON.parse(bridge.search_start(SEARCH_CHUNK));
+    const r = JSON.parse(bridge.search_start(SEARCH_CHUNK_VISIBLE));
     if (!r.ok) { this.say('eve', `Oops! ${r.error}`, 'sad', 'oops'); return; }
     this.busy(true);
     this.bubble = null; this.drawBubble(false);
     this.moods.eve = 'surprised'; this.drawActors();
     const total = Number(this.L.group.order) - 1;
+    const G = this.L.group, p = Number(G.p), g = Number(G.g), y = Number(this.L.y);
     let step;
     for (;;) {
       if (!this.alive) return;
       step = JSON.parse(bridge.search_step());
       const res = step.result;
-      this.setCounter(`Testing key ${res.attempts.toLocaleString()}`, `of ${total.toLocaleString()} possible secrets`, res.attempts / total);
+      const x = res.found ? Number(res.x) : res.attempts;
+      const val = modPowNum(g, x, p);
+      const tick = `x = ${x.toLocaleString()} → ${g}${supNum(x)} mod ${p.toLocaleString()} = ${val.toLocaleString()} ${val === y ? '<b class="hit">✓ match!</b>' : '<span class="miss">✗</span>'}`;
+      this.setCounter(`Testing key ${res.attempts.toLocaleString()}`, `of ${total.toLocaleString()} possible keys · looking for y = ${y.toLocaleString()}`, res.attempts / total, tick);
       if (step.done) break;
-      await sleep(15);
+      await sleep(SEARCH_DELAY_MS);
     }
+    await sleep(900);
     S = JSON.parse(bridge.state_json());
     const res = step.result;
     const found = this.act('eve_decrypt');
@@ -712,14 +760,37 @@ class MissionScreen {
   }
 
   beat_bob_keys() {
-    this.say('bob', this.n === 4 ? 'Time for giant, real-size numbers! Press the button to make my keys.'
-      : 'Bonus mission: the super lock! It mixes ElGamal with AES, a very fast lock for long letters. First, I need fresh keys.');
+    if (this.n !== 4) {
+      this.say('bob', 'Bonus mission: the super lock! It mixes ElGamal with AES, a very fast lock for long letters. First, I need fresh keys.');
+      this.actions([["Make Bob's keys →", () => {
+        const o = this.act('generate_keys', [], 'bob');
+        if (!o) return;
+        this.say('bob', `Done! My public key is now ${S.level.y_digits} digits long. (Press "Show the math" to see it.)`, 'happy', 'good');
+        this.actions([['Next →', () => this.next(), 'bob']]);
+      }, 'bob']]);
+      return;
+    }
+    const G = this.L.group;
+    this.info('Real-world parameters', [['p', `${G.bits.toLocaleString()}-bit prime`, 'public'], ['p has', `${G.digits} digits`, 'public'], ['g', String(G.g), 'public'], ['standard', 'RFC 7919 (ffdhe3072)', '']]);
+    this.say('bob', `Now we use real-world numbers. p is a ${G.bits.toLocaleString()}-bit prime with ${G.digits} digits, and g = ${G.g}. I'll pick a random private key x of about ${G.bits - 1} bits and compute y = ${G.g}ˣ mod p.`);
     this.actions([["Make Bob's keys →", () => {
+      const t0 = performance.now();
       const o = this.act('generate_keys', [], 'bob');
+      const ms = performance.now() - t0;
       if (!o) return;
-      this.say('bob', `Done! My lock number is now ${S.level.y_digits} digits long. That is giant! (Press "Show the math" to see it.)`, 'happy', 'good');
+      const L = S.level;
+      this.info("Bob's keys", [['p', fmt(G.p), 'public'], ['g', String(G.g), 'public'], ['y = gˣ mod p', fmt(L.y), 'public'], ['x', 'hidden (about 3071 bits)', 'secret'], ['time to make', `${ms.toFixed(0)} ms`, '']]);
+      this.say('bob', `Done in ${ms.toFixed(0)} milliseconds. My public key y has ${L.y_digits} digits. Even with numbers this big, computing gˣ mod p is fast for me, because I know x.`, 'happy', 'good');
       this.actions([['Next →', () => this.next(), 'bob']]);
     }, 'bob']]);
+  }
+
+  beat_alice_sent() {
+    const ct = S.level.ciphertext;
+    const [c1, c2] = ct.blocks[0];
+    this.info("Alice's ciphertext", [['blocks', `${ct.count} × (c₁, c₂)`, 'sent'], ['c₁ = gᵏ mod p', fmt(c1), 'sent'], ['c₂ = m·yᵏ mod p', fmt(c2), 'sent'], ['k and the mask Z', 'kept secret', 'secret']]);
+    this.say('alice', `Sent! I picked a fresh random k and turned my message into ${ct.count === 1 ? 'one pair' : `${ct.count} pairs`} (c₁, c₂). Each number is about ${String(c1).length} digits long. Without Bob's x, it's just noise.`);
+    this.actions([['Next →', () => this.next(), 'alice']]);
   }
 
   beat_alice_types() {
@@ -742,15 +813,60 @@ class MissionScreen {
   }
 
   beat_bob_opens() {
-    this.say('bob', "A letter for me! I'll open it with my secret number.");
+    this.say('bob', this.n === 4
+      ? 'A message for me! I rebuild the mask with my private key, Z = c₁ˣ mod p, then remove it: m = c₂ × Z⁻¹ mod p.'
+      : "A letter for me! I'll open it with my secret number.");
     this.actions([['Bob opens it →', () => {
+      const t0 = performance.now();
       const o = this.act('bob_decrypt', [], 'bob');
+      const ms = performance.now() - t0;
       if (!o) return;
       let first = (o.value || '').split('\n')[0];
       if (first.length > 60) first = `${first.slice(0, 60)}…`;
-      this.say('bob', `I can read it:\n"${first}"`, 'happy', 'good');
+      if (this.n === 4) this.info('Bob decrypts', [['Z = c₁ˣ mod p', 'rebuilt with x', 'secret'], ['m = c₂·Z⁻¹ mod p', `"${first}"`, 'result'], ['time', `${ms.toFixed(0)} ms`, '']]);
+      this.say('bob', this.n === 4 ? `It took me ${ms.toFixed(0)} milliseconds. The message is:\n"${first}"` : `I can read it:\n"${first}"`, 'happy', 'good');
       this.actions([['Next →', () => this.next(), 'bob']]);
     }, 'bob']]);
+  }
+
+  beat_eve_attack() {
+    this.say('eve', `Same attack as in Computer Power: try x = 1, 2, 3, … until ${this.L.group.g}ˣ mod p equals Bob's y. Let's see how far my computer gets.`);
+    this.actions([['Start the brute force →', () => this.bigSearch(), 'eve']]);
+  }
+
+  async bigSearch() {
+    /* A real brute force on the 3072-bit group, run in this browser for a few
+       seconds to measure Eve's speed. Then the engine turns that speed into
+       an estimate for the whole key space. */
+    this.busy(true);
+    this.bubble = null; this.drawBubble(false);
+    this.moods.eve = 'surprised'; this.drawActors();
+    const G = this.L.group, p = BigInt(G.p), g = BigInt(G.g), y = BigInt(S.level.y);
+    let cur = 1n, x = 0;
+    const t0 = performance.now(), RUN_MS = 7000;
+    while (performance.now() - t0 < RUN_MS) {
+      if (!this.alive) return;
+      const sliceEnd = performance.now() + 30;
+      while (performance.now() < sliceEnd) {
+        for (let i = 0; i < 200; i++) { x += 1; cur = (cur * g) % p; if (cur === y) break; }
+      }
+      const secs = (performance.now() - t0) / 1000;
+      const digits = String(cur);
+      this.setCounter(`Tried ${x.toLocaleString()} keys`, `in ${secs.toFixed(1)} s · out of about 10⁹²⁴ possible keys`, 0,
+        `x = ${x.toLocaleString()} → ${digits.slice(0, 10)}…${digits.slice(-10)} <span class="miss">✗ not y</span>`);
+      await sleep(0);
+    }
+    const secs = (performance.now() - t0) / 1000;
+    const rate = x / secs;
+    const o = this.act('show_estimate', [rate]);
+    await sleep(600);
+    $('#counter-slot').innerHTML = '';
+    if (!o) return;
+    const est = o.value;
+    const fraction = Math.log10(x) - est.log10_seconds - Math.log10(rate);
+    this.info("Eve's attack", [['keys tried', x.toLocaleString(), ''], ['speed', `${Math.round(rate).toLocaleString()} keys/s`, ''], ['keys to try', est.keys, 'secret'], ['time needed', est.duration, 'secret'], ['share checked', `about 10${supNum(Math.round(fraction))}`, '']]);
+    this.say('eve', `I tried ${x.toLocaleString()} keys in ${secs.toFixed(0)} seconds, about ${Math.round(rate).toLocaleString()} per second. At this speed, trying them all would take ${est.duration}. The universe is only about 14 billion years old. Brute force is hopeless.`, 'surprised', 'oops');
+    this.actions();
   }
 
   beat_eve_estimate() {
