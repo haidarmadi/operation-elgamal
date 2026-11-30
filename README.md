@@ -21,8 +21,44 @@ every mission unlocked, or use the **Presenter mode** button.
 
 | File | What it is |
 |---|---|
-| `index.html`, `web/` | the web front end (HTML, CSS, JavaScript, QR library) |
+| `index.html`, `styles.css`, `learn.css`, `manifest.webmanifest` | the page and its styles |
+| `app.js` | home, mission map, Eve's missions, results |
+| `learn.js` | the Learn ElGamal tutorial |
+| `roles.js` | Alice's and Bob's missions |
+| `qrcode.js` | QR code for the Share button |
 | `bridge.py` | connects the web page to `game_engine.py`; no cryptography of its own |
+| `role_bridge.py` | connects Alice's and Bob's missions (and the end of Giant Numbers) to `key_generation.py`, `encryption.py`, `decryption.py` and `attacker.py`; no cryptography of its own |
+
+All of these files (and the game's `.py` files) sit in the same folder as `index.html`.
+
+### What is in the web version
+
+**Learn ElGamal** is four short steps, nine speech bubbles in all: the big idea and
+clock math, Bob makes his keys, Alice locks and Bob unlocks (side by side), and can
+Eve break it. The small numbers can still be changed on every step.
+
+**Missions** starts with "Who do you want to be?":
+
+| Character | Missions |
+|---|---|
+| Alice, the sender | 1 Lock a message (work out c₁, Z and c₂ on the 23-hour clock) · 2 Never the same twice (why a fresh k matters) · 3 A real letter (type any text, lock it with a 3072-bit key) |
+| Bob, the receiver | 1 Make your keys (pick x, work out y) · 2 Open a letter (Z = c₁ˣ, the undo number Z⁻¹, then m) · 3 Real-size keys (make 3072-bit keys, open Alice's letter) |
+| Eve, the attacker | 1 Tiny Numbers · 2 Computer Power · 3 Giant Numbers · Bonus The Super Lock |
+
+In Alice's and Bob's small-clock missions each step is a choice of four answers. A
+wrong answer explains the mistake, and **Show me how** works the step out (it costs a
+star). Every right answer comes from the group's Python code through `role_bridge.py`.
+The keys Bob makes in "Make your keys" are used in Alice's missions and in "Open a letter".
+
+**Giant Numbers** ends with a second lesson: Eve can't read a 3072-bit letter, but plain
+ElGamal is *malleable*, so she can still change it. Alice locks the number 100 (coins
+to pay Eve) with Bob's real key from the mission, Eve multiplies c₂ by 100 on the way
+(`maul_ciphertext` in `attacker.py`, no key needed), and Bob opens it as 10,000 with no
+warning. This sets up the bonus, where AES-GCM's tag catches any change.
+
+Level 2 of the team guide (Bigger Numbers, the "multiple of 7" clue) is not shown in the
+web version; Computer Power unlocks straight after Tiny Numbers. `missions.py` is
+unchanged. To bring Level 2 back, add `2` to `EVE_MISSIONS` near the top of `app.js`.
 
 ## Desktop version (Tkinter)
 

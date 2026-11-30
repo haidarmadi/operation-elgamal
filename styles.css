@@ -400,3 +400,67 @@ html { -webkit-text-size-adjust: 100%; }
   .action-bar { margin-top: 12px; }
   .counter { left: 10px; right: 10px; transform: none; width: auto; }
 }
+
+/* ---------- v4: play as Alice, Bob or Eve ---------- */
+.role-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; max-width: 1100px; margin: 0 auto; }
+.role-card {
+  display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; padding: 26px 22px 22px;
+  text-decoration: none; transition: transform .25s var(--ease), box-shadow .25s, border-color .25s; border-top-width: 4px;
+}
+.role-card:hover { transform: translateY(-4px); box-shadow: var(--shadow); }
+.role-card.alice { border-top-color: var(--alice); } .role-card.bob { border-top-color: var(--bob); } .role-card.eve { border-top-color: var(--eve); }
+.role-card svg.portrait { filter: drop-shadow(0 8px 18px rgba(30, 27, 75, .16)); }
+.role-card .tag { font-size: 13px; }
+.role-card p { margin: 0; color: var(--text); font-weight: 600; }
+.role-card ul { list-style: none; padding: 0; margin: 0; color: var(--muted); font-size: 14px; }
+.role-card li::before { content: '✓ '; color: var(--good); font-weight: 700; }
+.role-foot { margin-top: auto; padding-top: 8px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.role-head { display: flex; align-items: center; gap: 14px; }
+.role-head svg.portrait { flex: none; }
+.role-switch { align-items: center; }
+.map-grid.cols-3 { grid-template-columns: repeat(3, 1fr); max-width: 980px; margin: 0 auto; }
+.map-grid.cols-4 { grid-template-columns: repeat(4, 1fr); }
+.mission-card.alice .mission-num { color: var(--alice); background: #DDE8FD; }
+.mission-card.bob .mission-num { color: var(--bob); background: #EDE5FD; }
+.mission-card.eve .mission-num { color: var(--eve); background: #FCE7DB; }
+.mission-card.eve.bonus .mission-num { color: var(--amber); background: #FEF3C7; }
+.mission-card.locked .mission-num { color: var(--faint) !important; background: #F0F1F5 !important; }
+.btn.choice.num { min-width: 96px; font-family: var(--mono); font-size: 18px; }
+.btn.choice.right { background: var(--good) !important; color: #fff !important; }
+.btn.choice.tried { background: #EEF0F4 !important; color: var(--faint) !important; text-decoration: line-through; }
+.actions.wrap { max-width: 900px; }
+.takeaway-role { margin: 14px 0 0; }
+.takeaway-role:first-child { margin-top: 0; }
+.takeaway-role.alice { color: var(--alice); } .takeaway-role.bob { color: var(--bob); } .takeaway-role.eve { color: var(--eve); }
+@media (max-width: 980px) {
+  .role-grid { grid-template-columns: 1fr; max-width: 520px; }
+  .map-grid.cols-3, .map-grid.cols-4 { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 680px) {
+  .map-grid.cols-3, .map-grid.cols-4 { grid-template-columns: 1fr; }
+  .role-card { padding: 18px 16px; }
+  .role-head svg.portrait { width: 48px; height: 48px; }
+  .actions.wrap:not(:empty) { flex-wrap: wrap; }
+  .actions.wrap .btn-lg { flex: 1 1 40%; }
+  .btn.choice.num { min-width: 0; font-size: 16px; }
+}
+.mission-layout.side { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 16px; align-items: start; }
+.mission-layout.side .info-slot .info-card { position: static; width: auto; margin: 0; }
+.mission-layout.side .info-row span { white-space: normal; }
+@media (max-width: 980px) {
+  .mission-layout.side { grid-template-columns: 1fr; }
+}
+.results-chart { padding: 20px 22px; }
+.results-chart .chart { max-width: 820px; margin: 0 auto; }
+.results-sub { font-size: 20px; margin: 26px 0 12px; }
+.results-roles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; align-items: start; }
+.role-results { padding: 16px 18px 6px; border-top-width: 4px; }
+.role-results.alice { border-top-color: var(--alice); } .role-results.bob { border-top-color: var(--bob); } .role-results.eve { border-top-color: var(--eve); }
+.role-results-head { display: flex; align-items: center; gap: 10px; }
+.role-results-head .takeaway-role { margin: 0; }
+.role-results .takeaway { flex-direction: column; gap: 4px; }
+@media (max-width: 980px) { .results-roles { grid-template-columns: 1fr; } }
+@media (max-width: 680px) {
+  /* the stage is short on phones: show the "Mission complete" card over the whole screen */
+  .win-overlay { position: fixed; z-index: 40; }
+}

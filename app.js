@@ -14,7 +14,7 @@ const PYODIDE_VERSION = '314.0.8';
 const params = new URLSearchParams(location.search);
 const PYODIDE_URL = params.get('pyodide') || `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`;
 const PY_FILES = ['key_generation.py', 'encryption.py', 'decryption.py', 'hybrid_encryption.py',
-  'hybrid_decryption.py', 'missions.py', 'attacker.py', 'game_engine.py', 'bridge.py'];
+  'hybrid_decryption.py', 'missions.py', 'attacker.py', 'game_engine.py', 'bridge.py', 'role_bridge.py'];
 const SEARCH_CHUNK = 400;
 const SEARCH_CHUNK_VISIBLE = 90;   // Mission 3: keys per animation frame, so the search is watchable
 const SEARCH_DELAY_MS = 16;
@@ -25,14 +25,14 @@ const BLURBS = {
   1: "Guess Bob's secret from four choices.",
   2: 'Many more secrets. Find a clue!',
   3: 'Let a computer try them all.',
-  4: 'Real-size numbers. Can Eve win?',
+  4: "Real-size numbers. Eve can't read the letter, but can she change it?",
   5: 'Catch Eve changing a letter.',
 };
 const LESSONS = {
   1: 'Tiny numbers are easy to guess. There were only 21 secrets to try!',
   2: 'Checking a guess is quick. Finding the right one is hard, unless a clue leaks!',
   3: 'A computer tries 65,061 secrets in a blink. More secrets means more work for Eve.',
-  4: 'With giant numbers, Eve would need far longer than the age of the universe. Real ElGamal keeps secrets safe!',
+  4: "With giant numbers, Eve can't read the letter: trying every key would take far longer than the age of the universe. But plain ElGamal is malleable: Eve can still change a letter without reading it, and Bob can't tell.",
   5: 'The super lock is fast for long letters, and its seal shows when someone changed the letter.',
 };
 const HINTS = {
@@ -51,9 +51,15 @@ const PLAN = {
   1: ['bob_hello', 'alice_sends', 'eve_guess', 'eve_open'],
   2: ['bob_hello', 'alice_sends', 'eve_guess', 'eve_open'],
   3: ['bob_hello', 'alice_sends', 'eve_search'],
-  4: ['bob_keys', 'alice_types', 'alice_sent', 'bob_opens', 'eve_attack'],
+  4: ['bob_keys', 'alice_types', 'alice_sent', 'bob_opens', 'eve_attack', 'alice_pays', 'eve_maul', 'bob_fooled'],
   5: ['bob_keys', 'alice_long', 'bob_opens', 'eve_tamper', 'bob_rejects'],
 };
+// Eve's missions in the web version, in play order. Level 2 (Bigger Numbers, the
+// "multiple of 7" clue) is left out on purpose: missions.py still defines it, the
+// page just never shows it, and Level 3 unlocks straight after Level 1.
+// To bring it back, add 2 to this list.
+const EVE_MISSIONS = [1, 3, 4, 5];
+const EVE_LEVELS = EVE_MISSIONS.filter((n) => n !== 5);
 const NAMES = { alice: 'Alice', bob: 'Bob', eve: 'Eve' };
 const JOBS = { alice: 'Sender', bob: 'Receiver', eve: 'Attacker' };
 
@@ -91,6 +97,21 @@ function starsSVG(got, total = 3) {
   const star = (on) => `<svg viewBox="0 0 24 24"><path d="M12 2.6l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.4l-5.8 3.1 1.1-6.5L2.6 9.4l6.5-.9z"
     fill="${on ? '#F59E0B' : '#EEF0F4'}" stroke="${on ? '#D97706' : '#C4C8D4'}" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
   return `<span class="stars">${Array.from({ length: total }, (_, i) => star(i < got)).join('')}</span>`;
+}
+
+function eveLabel(n) { return n === 5 ? '★' : String(EVE_LEVELS.indexOf(n) + 1); }
+
+function eveUnlocked(n) {
+  /* The page decides what is unlocked (the engine runs with unlock_all), so
+     a hidden mission never blocks the next one. */
+  if (!EVE_MISSIONS.includes(n)) return false;
+  if (n === 5 && !S.have_hybrid) return false;
+  const i = EVE_MISSIONS.indexOf(n);
+  return presenter || i === 0 || S.won.includes(EVE_MISSIONS[i - 1]);
+}
+
+function eveStars() {
+  return EVE_MISSIONS.reduce((t, n) => t + (S.records[n] ? starsFor(S.records[n].points) : 0), 0);
 }
 
 function toast(text, ms = 3500) {
@@ -177,6 +198,7 @@ function envelopeSVG(kind = 'normal') {
 // ---------------------------------------------------------------------------
 let py = null;
 let bridge = null;
+let roleBridge = null;        // role_bridge.py: Alice's and Bob's missions, Eve's tampering demo
 let S = null;                 // latest game state from Python
 let presenter = params.has('teacher') || params.has('presenter');
 
@@ -208,9 +230,11 @@ async function boot() {
     }
     py.runPython("import sys, os; sys.path.insert(0, os.getcwd())");
     bridge = py.pyimport('bridge');
+    roleBridge = py.pyimport('role_bridge');
     S = JSON.parse(bridge.state_json());
-    if (presenter) call('unlock_all');
+    call('unlock_all');       // unlocking is decided by eveUnlocked(), see EVE_MISSIONS
     setLoader(1, 'Ready');
+    if (document.readyState === 'loading') await new Promise((r) => document.addEventListener('DOMContentLoaded', r));
     await sleep(250);
     $('#loader').classList.add('done');
     paintPresenter();
@@ -239,19 +263,26 @@ function route() {
   if (current && current.leave) current.leave();
   current = null;
   const hash = location.hash || '#/home';
-  const [, page, arg] = hash.split('/');
+  const [, page, arg, arg2] = hash.split('/');
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active',
-    a.dataset.nav === (page === 'mission' ? 'missions' : page)));
+    a.dataset.nav === (page === 'mission' || page === 'play' ? 'missions' : page)));
   const view = $('#view');
   view.style.animation = 'none'; void view.offsetWidth; view.style.animation = '';
   window.scrollTo(0, 0);
   if (page === 'learn') current = renderLearn(view);
-  else if (page === 'missions') current = renderMap(view);
-  else if (page === 'mission') current = new MissionScreen(view, Number(arg));
+  else if (page === 'missions') current = arg ? renderMap(view, arg) : renderChooser(view);
+  else if (page === 'mission') current = eveUnlocked(Number(arg)) ? new MissionScreen(view, Number(arg)) : lockedRedirect('eve', !EVE_MISSIONS.includes(Number(arg)));
+  else if (page === 'play') current = roleUnlocked(arg, Number(arg2)) ? new RoleScreen(view, arg, Number(arg2)) : lockedRedirect(arg);
   else if (page === 'results') current = renderResults(view);
   else current = renderHome(view);
 }
 window.addEventListener('hashchange', route);
+
+function lockedRedirect(role, hidden = false) {
+  toast(hidden ? 'That mission is not part of the web version.' : 'That mission is locked. Win the one before it first.');
+  location.replace(NAMES[role] ? `#/missions/${role}` : '#/missions');
+  return null;
+}
 
 // ---------------------------------------------------------------------------
 // Home
@@ -262,7 +293,7 @@ function renderHome(view) {
       <p class="kicker">EECE 455 · Group project</p>
       <h1>Operation ElGamal</h1>
       <p class="lead">An interactive lab on public-key encryption and the discrete-log problem.
-        Alice sends Bob a secret message. You play Eve, the attacker in the middle.</p>
+        Alice sends Bob a secret message and Eve listens in. Play as any of them.</p>
       <div class="hero-scene" id="hero-scene"></div>
       <div class="hero-actions">
         <a class="btn btn-lg" href="#/learn">Learn how ElGamal works</a>
@@ -271,7 +302,7 @@ function renderHome(view) {
     </section>
     <div class="feature-row">
       <div class="card feature"><div class="num">1</div><h3>Learn it</h3><p>Follow Alice, Bob and Eve through key generation, encryption and decryption with numbers you can change.</p></div>
-      <div class="card feature"><div class="num">2</div><h3>Break it</h3><p>As Eve, recover Bob's private key. Easy with a 5-bit prime, hopeless with the real 3072-bit one.</p></div>
+      <div class="card feature"><div class="num">2</div><h3>Play it</h3><p>As Alice, lock a message. As Bob, make keys and open it. As Eve, break the lock: easy with a 5-bit prime, hopeless with the real 3072-bit one.</p></div>
       <div class="card feature"><div class="num">3</div><h3>Use it for real</h3><p>See hybrid ElGamal with HKDF and AES-GCM, and watch the seal catch Eve's tampering.</p></div>
     </div>
     <div class="powered"><span>All cryptography runs in Python, inside your browser (Pyodide)</span></div>`;
@@ -284,7 +315,7 @@ function renderHome(view) {
         <path class="channel-path" d="M${xs.alice + d / 2 + 8},${cy} L${xs.bob - d / 2 - 8},${cy}"/>
         <path class="channel-flow" d="M${xs.alice + d / 2 + 8},${cy} L${xs.bob - d / 2 - 8},${cy}"/></svg>` +
       ['alice', 'eve', 'bob'].map((who) => `<div class="actor" style="left:${xs[who]}px;top:10px">
-        ${portrait(who, 'happy', d)}<span class="tag ${who}">${NAMES[who]} · ${who === 'eve' ? 'you' : JOBS[who].toLowerCase()}</span></div>`).join('');
+        ${portrait(who, 'happy', d)}<span class="tag ${who}">${NAMES[who]} · ${JOBS[who].toLowerCase()}</span></div>`).join('');
   };
   draw();
   const ro = new ResizeObserver(draw); ro.observe(scene);
@@ -312,32 +343,78 @@ function renderLearn(view) {
 }
 
 // ---------------------------------------------------------------------------
-// Mission map
+// Mission map: pick a character, then one of their missions
 // ---------------------------------------------------------------------------
-function renderMap(view) {
-  const total = Object.values(S.records).reduce((n, r) => n + (r ? starsFor(r.points) : 0), 0);
+const ROLE_ABOUT = {
+  alice: { job: 'The sender', line: "Lock secret messages with Bob's public key.",
+    does: ['Pick a random k', 'Work out c₁ and c₂', 'Send the locked letter'] },
+  bob: { job: 'The receiver', line: "Make your own keys and open Alice's letters.",
+    does: ['Pick a private key x', 'Publish y = gˣ mod p', 'Unlock with your x'] },
+  eve: { job: 'The attacker', line: 'Copy every letter and try to break the lock.',
+    does: ["Find Bob's x from y", 'Let a computer search', 'Face real 3072-bit keys'] },
+};
+const ROLES = ['alice', 'bob', 'eve'];
+
+function missionList(role) {
+  /* The cards for one character: [{num, kicker, title, blurb, tag, unlocked, won, stars, href, ...}] */
+  if (role !== 'eve') return roleMissionList(role);          // roles.js
   const bits = { 1: '5-bit prime', 2: '9-bit prime', 3: '16-bit prime', 4: '3072-bit prime', 5: '3072-bit + AES-GCM' };
-  const cards = [1, 2, 3, 4, 5].map((n) => {
-    const unlocked = S.unlocked.includes(n) && !(n === 5 && !S.have_hybrid);
-    const won = S.won.includes(n);
+  return EVE_MISSIONS.map((n) => {
     const rec = S.records[n];
-    const cls = ['card', 'mission-card', n === 5 ? 'bonus' : '', won ? 'won' : '', unlocked ? '' : 'locked'].join(' ');
-    const foot = unlocked
-      ? `${starsSVG(won ? starsFor(rec.points) : 0)}<span class="play">${won ? 'Play again' : 'Play'} →</span>`
-      : `<span class="muted small">${n === 5 && !S.have_hybrid ? 'Needs the cryptography package' : 'Win the mission before'}</span>`;
-    return `<div class="${cls}" data-n="${n}" tabindex="${unlocked ? 0 : -1}">
-      <div class="mission-num">${n === 5 ? '★' : n}</div>
-      <p class="kicker">${n === 5 ? 'Bonus' : `Mission ${n}`}</p>
-      <h3>${TITLES[n]}</h3><p>${BLURBS[n]}</p><span class="bits">${bits[n]}</span>
+    return { num: eveLabel(n), kicker: n === 5 ? 'Bonus' : `Mission ${eveLabel(n)}`, title: TITLES[n], blurb: BLURBS[n],
+      tag: bits[n], unlocked: eveUnlocked(n), won: S.won.includes(n), stars: rec ? starsFor(rec.points) : 0,
+      href: `#/mission/${n}`, bonus: n === 5,
+      locked: n === 5 && !S.have_hybrid ? 'Needs the cryptography package' : 'Win the mission before' };
+  });
+}
+
+function starCount(role) {
+  const list = role ? missionList(role) : ROLES.flatMap((r) => missionList(r));
+  return { got: list.reduce((t, m) => t + (m.won ? m.stars : 0), 0), total: list.length * 3 };
+}
+
+function renderChooser(view) {
+  const all = starCount();
+  view.innerHTML = `<div class="page-head"><div><p class="kicker">Play</p><h1>Who do you want to be?</h1>
+      <div class="score-line">Stars collected: ${all.got} of ${all.total}</div></div>
+      <div class="head-actions"><a class="btn btn-ghost" href="#/learn">Learn ElGamal</a></div></div>
+    <div class="role-grid">${ROLES.map((role) => {
+      const A = ROLE_ABOUT[role], st = starCount(role);
+      return `<a class="card role-card ${role}" href="#/missions/${role}">
+        ${portrait(role, 'happy', 104)}
+        <span class="tag ${role}">${NAMES[role]} · ${A.job.toLowerCase()}</span>
+        <p>${A.line}</p>
+        <ul>${A.does.map((d) => `<li>${d}</li>`).join('')}</ul>
+        <div class="role-foot"><span class="muted small">${missionList(role).length} missions · ${st.got} of ${st.total} stars</span>
+          <span class="btn btn-${role}">Play as ${NAMES[role]} →</span></div></a>`;
+    }).join('')}</div>
+    <div class="map-foot"><a class="btn btn-amber" href="#/results">See your results</a></div>`;
+  return null;
+}
+
+function renderMap(view, role) {
+  if (!ROLE_ABOUT[role]) { location.replace('#/missions'); return null; }
+  const list = missionList(role), st = starCount(role), A = ROLE_ABOUT[role];
+  const cards = list.map((m) => {
+    const cls = ['card', 'mission-card', role, m.bonus ? 'bonus' : '', m.won ? 'won' : '', m.unlocked ? '' : 'locked'].join(' ');
+    const foot = m.unlocked
+      ? `${starsSVG(m.won ? m.stars : 0)}<span class="play">${m.won ? 'Play again' : 'Play'} →</span>`
+      : `<span class="muted small">${m.locked}</span>`;
+    return `<div class="${cls}" data-href="${m.href}" tabindex="${m.unlocked ? 0 : -1}">
+      <div class="mission-num">${m.num}</div>
+      <p class="kicker">${m.kicker}</p>
+      <h3>${m.title}</h3><p>${m.blurb}</p><span class="bits">${m.tag}</span>
       <div class="foot">${foot}</div></div>`;
   }).join('');
-  view.innerHTML = `<div class="page-head"><div><p class="kicker">Play</p><h1>Choose a mission</h1>
-      <div class="score-line">Stars collected: ${total} of 15</div></div>
-      <div class="head-actions"><a class="btn btn-ghost" href="#/learn">Learn ElGamal</a></div></div>
-    <div class="map-grid">${cards}</div>
+  view.innerHTML = `<div class="page-head"><div class="role-head">${portrait(role, 'happy', 64)}<div>
+        <p class="kicker">Play as ${NAMES[role]} · ${A.job.toLowerCase()}</p><h1>${NAMES[role]}'s missions</h1>
+        <div class="score-line">Stars collected: ${st.got} of ${st.total}</div></div></div>
+      <div class="head-actions role-switch">${ROLES.map((r) => `<a class="btn btn-sm ${r === role ? `btn-${r}` : 'btn-ghost'}" href="#/missions/${r}">${NAMES[r]}</a>`).join('')}
+        <a class="btn btn-sm btn-ghost" href="#/missions">All characters</a></div></div>
+    <div class="map-grid cols-${list.length}">${cards}</div>
     <div class="map-foot"><a class="btn btn-amber" href="#/results">See your results</a></div>`;
   view.querySelectorAll('.mission-card:not(.locked)').forEach((c) => {
-    const go = () => { location.hash = `#/mission/${c.dataset.n}`; };
+    const go = () => { location.hash = c.dataset.href; };
     c.addEventListener('click', go);
     c.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
   });
@@ -345,26 +422,15 @@ function renderMap(view) {
 }
 
 // ---------------------------------------------------------------------------
-// A mission: a short story, one speech bubble and one main action at a time
+// The stage shared by every mission: Alice, Eve and Bob, one speech bubble,
+// a card of numbers, and the main buttons under it
 // ---------------------------------------------------------------------------
-class MissionScreen {
-  constructor(view, n) {
+class StageScreen {
+  constructor(view) {
     this.view = view;
-    this.n = n;
     this.alive = true;
     this.moods = { alice: 'happy', bob: 'happy', eve: 'happy' };
     this.bubble = null;
-    const r = call('start_level', n);
-    if (!r.ok) {
-      toast(r.error);
-      location.hash = '#/missions';
-      this.alive = false;
-      return;
-    }
-    this.L = S.level;
-    this.plan = PLAN[n];
-    this.build();
-    this.go(0);
   }
 
   leave() {
@@ -373,16 +439,15 @@ class MissionScreen {
   }
 
   // ---- layout ----------------------------------------------------------
-  build() {
-    const n = this.n;
+  buildStage(kicker, title, back) {
     this.view.innerHTML = `
       <div class="page-head">
-        <div><p class="kicker">${n === 5 ? 'Bonus mission' : `Mission ${n} of 4`}</p><h1>${TITLES[n]}</h1></div>
+        <div><p class="kicker">${esc(kicker)}</p><h1>${esc(title)}</h1></div>
         <div class="head-actions">
           <span class="stars-now" id="stars-now"></span>
           <button class="btn btn-sm btn-amber" id="hint-btn"></button>
           <button class="btn btn-sm btn-ghost" id="restart-btn">Start over</button>
-          <a class="btn btn-sm btn-ghost head-missions" href="#/missions">Missions</a>
+          <a class="btn btn-sm btn-ghost head-missions" href="${back}">Missions</a>
         </div>
       </div>
       <div class="mission-layout" id="layout">
@@ -401,13 +466,14 @@ class MissionScreen {
         <div id="extra-slot" class="extra-slot"></div>
         <div class="actions" id="actions"></div>
       </div>`;
-    $('#hint-btn').onclick = () => this.useHint();
     $('#restart-btn').onclick = () => { route(); };
     this.stage = $('#stage');
     this.ro = new ResizeObserver(() => this.layoutStage());
     this.ro.observe(this.stage);
-    this.refresh();
   }
+
+  tagFor(who) { return NAMES[who]; }
+  finished() { return false; }
 
   geo() {
     const w = this.stage.clientWidth, h = this.stage.clientHeight;
@@ -442,11 +508,10 @@ class MissionScreen {
 
   drawActors() {
     const { d, top, xs } = this.g;
-    const eveTag = this.L.player_runs_setup ? 'Eve' : 'Eve · you';
     $('#actors').innerHTML = ['alice', 'eve', 'bob'].map((who) => `
       <div class="actor ${this.bubble && this.bubble.who === who ? 'speaking' : ''}" style="left:${xs[who]}px;top:${top}px">
         ${portrait(who, this.moods[who], who === 'eve' ? d * 0.95 : d)}
-        <span class="tag ${who}">${who === 'eve' ? eveTag : NAMES[who]}</span></div>`).join('');
+        <span class="tag ${who}">${this.tagFor(who)}</span></div>`).join('');
   }
 
   // ---- speech ----------------------------------------------------------
@@ -467,8 +532,8 @@ class MissionScreen {
     if (who === 'alice') pos += `left:${Math.max(12, xs.alice - 40)}px;`;
     else if (who === 'bob') pos += `right:${Math.max(12, w - xs.bob - 40)}px;`;
     else pos += `left:50%;transform:translateX(-50%);`;
-    slot.innerHTML = `<div class="bubble ${who} ${tail} ${tone}" style="${pos}${animate ? '' : 'animation:none'}">
-      <span class="who">${NAMES[who]}</span>${esc(text)}</div>`;
+    // no line break before the name: the bubble keeps line breaks (white-space: pre-line)
+    slot.innerHTML = `<div class="bubble ${who} ${tail} ${tone}" style="${pos}${animate ? '' : 'animation:none'}"><span class="who">${NAMES[who]}</span>${esc(text)}</div>`;
     this.fitStage();
   }
 
@@ -483,9 +548,11 @@ class MissionScreen {
   }
 
   // ---- actions ---------------------------------------------------------
-  actions(buttons = [], input = null) {
+  actions(buttons = [], input = null, layout = '') {
+    /* The main buttons under the stage. layout 'wrap' lets many choices wrap on phones. */
     const box = $('#actions');
     box.innerHTML = '';
+    box.className = `actions ${layout}`.trim();
     this.input = null;
     if (input !== null) {
       this.input = document.createElement('input');
@@ -493,7 +560,7 @@ class MissionScreen {
       this.input.maxLength = 120;
       box.appendChild(this.input);
     }
-    if (!buttons.length && S.level.won && !this.won) {
+    if (!buttons.length && this.finished() && !this.won) {
       buttons = [['Finish the mission ★', () => this.celebrate(), 'good']];
     }
     this.buttons = buttons.map(([text, fn, kind]) => {
@@ -508,16 +575,6 @@ class MissionScreen {
 
   busy(on) { (this.buttons || []).forEach((b) => { b.disabled = on; }); }
 
-  act(action, args = [], speaker = 'eve') {
-    const r = call(action, ...args);
-    if (!r.ok) {
-      this.say(speaker, `Oops! ${r.error}`, 'sad', 'oops');
-      return null;
-    }
-    this.refresh();
-    return r.outcome;
-  }
-
   go(i) { this.beat = i; $('#hint-slot').innerHTML = ''; $('#extra-slot').innerHTML = ''; this[`beat_${this.plan[i]}`](); }
 
   info(title, rows) {
@@ -527,58 +584,6 @@ class MissionScreen {
   }
   next() { if (this.beat + 1 < this.plan.length) this.go(this.beat + 1); }
 
-  // Number cards shared by the small-number missions (1-3).
-  cardKeys() {
-    const G = this.L.group;
-    this.info("Bob's keys", [['p · prime', fmt(G.p), 'public'], ['g · generator', String(G.g), 'public'],
-      ['y = gˣ mod p', fmt(this.L.y), 'public'], ['x · private key', 'hidden', 'secret'],
-      ['possible x', (Number(G.order) - 1).toLocaleString(), '']]);
-  }
-  firstBlock() { const ct = S.level.ciphertext; return ct && ct.blocks ? ct.blocks[0] : null; }
-  cardSent() {
-    const ct = S.level.ciphertext, b = this.firstBlock();
-    if (!b) return;
-    this.info("Alice's ciphertext", [['k · random', 'kept secret', 'secret'], ['c₁ = gᵏ mod p', fmt(b[0]), 'sent'],
-      ['Z = yᵏ mod p · mask', 'kept secret', 'secret'], ['c₂ = m·Z mod p', fmt(b[1]), 'sent'],
-      ['pairs sent', `${ct.count} × (c₁, c₂)`, 'sent']]);
-  }
-  cardEveSees() {
-    const G = this.L.group, b = this.firstBlock();
-    this.info('What Eve sees', [['p', fmt(G.p), 'public'], ['g', String(G.g), 'public'], ['y', fmt(this.L.y), 'public'],
-      ['(c₁, c₂)', b ? `(${fmt(b[0])}, ${fmt(b[1])})` : '–', 'sent'], ['x', '? find it', 'secret']]);
-  }
-  cardEveDecrypts(x, text, extra = []) {
-    const G = this.L.group, p = Number(G.p), b = this.firstBlock();
-    const rows = [...extra, ['x · found', fmt(x), 'secret'],
-      ['check gˣ mod p', `${G.g}${supNum(x)} mod ${p} = ${fmt(this.L.y)} ✓`, 'public']];
-    if (b) {
-      const c1 = Number(b[0]), c2 = Number(b[1]), Z = modPowNum(c1, x, p), Zi = modPowNum(Z, p - 2, p);
-      rows.push(['Z = c₁ˣ mod p', `${c1}${supNum(x)} mod ${p} = ${Z}`, 'secret'], ['Z⁻¹ mod p', String(Zi), 'secret'],
-        ['m = c₂·Z⁻¹ mod p', `${c2}·${Zi} mod ${p} = ${Number((BigInt(c2) * BigInt(Zi)) % BigInt(p))}`, 'result']);
-    }
-    if (text !== undefined) rows.push(['message', `"${text}"`, 'result']);
-    this.info('Eve opens the letter', rows);
-  }
-
-  // ---- header, hints, math panel ---------------------------------------
-  refresh() {
-    const L = S.level;
-    this.L = L;
-    const stars = L.won ? starsFor(L.points) : starsFor(L.potential_points);
-    $('#stars-now').innerHTML = starsSVG(stars);
-    const hb = $('#hint-btn');
-    hb.textContent = `Hint (${L.hints_left} left)`;
-    hb.disabled = !L.hints_left || L.won;
-  }
-
-  useHint() {
-    const r = call('use_hint');
-    if (!r.ok || !r.outcome.ok) return;
-    const i = S.level.hints_used - 1;
-    const text = (HINTS[this.n] || [])[i] || r.outcome.message;
-    $('#hint-slot').innerHTML = `<div class="hint-banner">Hint: ${esc(text)} <span class="muted">(costs a star)</span></div>`;
-    this.refresh();
-  }
 
   // ---- animations ------------------------------------------------------
   async fly(kind) {
@@ -643,13 +648,109 @@ class MissionScreen {
       ${ticker ? `<div class="ticker">${ticker}</div>` : ''}</div>`;
   }
 
+}
+
+// ---------------------------------------------------------------------------
+// A mission: a short story, one speech bubble and one main action at a time
+// ---------------------------------------------------------------------------
+class MissionScreen extends StageScreen {
+  /* One of Eve's missions, driven by game_engine.py through bridge.py. */
+  constructor(view, n) {
+    super(view);
+    this.n = n;
+    const r = call('start_level', n);
+    if (!r.ok) {
+      toast(r.error);
+      location.hash = '#/missions/eve';
+      this.alive = false;
+      return;
+    }
+    this.L = S.level;
+    this.plan = PLAN[n];
+    this.build();
+    this.go(0);
+  }
+
+  build() {
+    const n = this.n;
+    this.buildStage(n === 5 ? 'Bonus mission' : `Eve · Mission ${eveLabel(n)} of ${EVE_LEVELS.length}`, TITLES[n], '#/missions/eve');
+    $('#hint-btn').onclick = () => this.useHint();
+    this.refresh();
+  }
+
+  tagFor(who) { return who === 'eve' && !this.L.player_runs_setup ? 'Eve · you' : NAMES[who]; }
+  finished() { return S.level.won; }
+
+  act(action, args = [], speaker = 'eve') {
+    const r = call(action, ...args);
+    if (!r.ok) {
+      this.say(speaker, `Oops! ${r.error}`, 'sad', 'oops');
+      return null;
+    }
+    this.refresh();
+    return r.outcome;
+  }
+
+  // Number cards shared by the small-number missions (1-3).
+  cardKeys() {
+    const G = this.L.group;
+    this.info("Bob's keys", [['p · prime', fmt(G.p), 'public'], ['g · generator', String(G.g), 'public'],
+      ['y = gˣ mod p', fmt(this.L.y), 'public'], ['x · private key', 'hidden', 'secret'],
+      ['possible x', (Number(G.order) - 1).toLocaleString(), '']]);
+  }
+  firstBlock() { const ct = S.level.ciphertext; return ct && ct.blocks ? ct.blocks[0] : null; }
+  cardSent() {
+    const ct = S.level.ciphertext, b = this.firstBlock();
+    if (!b) return;
+    this.info("Alice's ciphertext", [['k · random', 'kept secret', 'secret'], ['c₁ = gᵏ mod p', fmt(b[0]), 'sent'],
+      ['Z = yᵏ mod p · mask', 'kept secret', 'secret'], ['c₂ = m·Z mod p', fmt(b[1]), 'sent'],
+      ['pairs sent', `${ct.count} × (c₁, c₂)`, 'sent']]);
+  }
+  cardEveSees() {
+    const G = this.L.group, b = this.firstBlock();
+    this.info('What Eve sees', [['p', fmt(G.p), 'public'], ['g', String(G.g), 'public'], ['y', fmt(this.L.y), 'public'],
+      ['(c₁, c₂)', b ? `(${fmt(b[0])}, ${fmt(b[1])})` : '–', 'sent'], ['x', '? find it', 'secret']]);
+  }
+  cardEveDecrypts(x, text, extra = []) {
+    const G = this.L.group, p = Number(G.p), b = this.firstBlock();
+    const rows = [...extra, ['x · found', fmt(x), 'secret'],
+      ['check gˣ mod p', `${G.g}${supNum(x)} mod ${p} = ${fmt(this.L.y)} ✓`, 'public']];
+    if (b) {
+      const c1 = Number(b[0]), c2 = Number(b[1]), Z = modPowNum(c1, x, p), Zi = modPowNum(Z, p - 2, p);
+      rows.push(['Z = c₁ˣ mod p', `${c1}${supNum(x)} mod ${p} = ${Z}`, 'secret'], ['Z⁻¹ mod p', String(Zi), 'secret'],
+        ['m = c₂·Z⁻¹ mod p', `${c2}·${Zi} mod ${p} = ${Number((BigInt(c2) * BigInt(Zi)) % BigInt(p))}`, 'result']);
+    }
+    if (text !== undefined) rows.push(['message', `"${text}"`, 'result']);
+    this.info('Eve opens the letter', rows);
+  }
+
+  // ---- header, hints, math panel ---------------------------------------
+  refresh() {
+    const L = S.level;
+    this.L = L;
+    const stars = L.won ? starsFor(L.points) : starsFor(L.potential_points);
+    $('#stars-now').innerHTML = starsSVG(stars);
+    const hb = $('#hint-btn');
+    hb.textContent = `Hint (${L.hints_left} left)`;
+    hb.disabled = !L.hints_left || L.won;
+  }
+
+  useHint() {
+    const r = call('use_hint');
+    if (!r.ok || !r.outcome.ok) return;
+    const i = S.level.hints_used - 1;
+    const text = (HINTS[this.n] || [])[i] || r.outcome.message;
+    $('#hint-slot').innerHTML = `<div class="hint-banner">Hint: ${esc(text)} <span class="muted">(costs a star)</span></div>`;
+    this.refresh();
+  }
+
   // ---- the story beats ---------------------------------------------------
   beat_bob_hello() {
     const y = fmt(this.L.y), p = fmt(this.L.group.p);
     const text = {
       1: `Hi, I'm Bob! I picked a secret number and used it to make my lock number: ${y}. Everyone can see ${y}. My secret number stays with me!`,
       2: `I made my numbers bigger! My clock now has ${p} hours and my lock number is ${y}. That means 465 possible secret numbers!`,
-      3: `Now my clock has ${p} hours, and my secret is brand-new and random. That makes 65,061 possible secrets, and no clues this time!`,
+      3: `Now my clock has ${p} hours, and my secret is brand-new and random. That makes 65,061 possible secrets: way too many to check by hand!`,
     }[this.n];
     this.say('bob', text);
     this.cardKeys();
@@ -910,7 +1011,58 @@ class MissionScreen {
     const fraction = Math.log10(x) - est.log10_seconds - Math.log10(rate);
     this.info("Eve's attack", [['keys tried', x.toLocaleString(), ''], ['speed', `${Math.round(rate).toLocaleString()} keys/s`, ''], ['keys to try', est.keys, 'secret'], ['time needed', est.duration, 'secret'], ['share checked', `about 10${supNum(Math.round(fraction))}`, '']]);
     this.say('eve', `I tried ${x.toLocaleString()} keys in ${secs.toFixed(0)} seconds, about ${Math.round(rate).toLocaleString()} per second. At this speed, trying them all would take ${est.duration}. The universe is only about 14 billion years old. Brute force is hopeless.`, 'surprised', 'oops');
-    this.actions();
+    this.actions(this.beat + 1 < this.plan.length ? [['Next →', () => this.next(), 'eve']] : []);
+  }
+
+  // ---- Giant Numbers, part 2: Eve can't read a letter, but she can change it
+  // (plain ElGamal is malleable). Uses role_bridge.py: encrypt, attacker.maul_ciphertext
+  // and decrypt from the group's code, with Bob's keys from this mission.
+  payCard(title, extra = []) {
+    const P = this.pay;
+    this.info(title, [['m · amount', 'locked (secret)', 'secret'], ['c₁ = gᵏ mod p', shortNum(P.c1), 'sent'],
+      ['c₂ = m·Z mod p', shortNum(P.c2), 'sent'], ...extra]);
+  }
+
+  beat_alice_pays() {
+    $('#info-slot').innerHTML = '';   // Eve's brute-force card would sit under Alice's bubble
+    this.moods.eve = 'happy';
+    this.say('alice', "One more letter, Bob: how many coins to pay Eve for carrying our mail. I'll lock the number 100 with your giant key. Eve can't read it!");
+    this.actions([['Lock & send 100 coins →', async () => {
+      this.busy(true);
+      this.pay = JSON.parse(roleBridge.payment_send(100));
+      await this.fly('normal');
+      this.payCard('Alice → Bob: a locked number');
+      this.next();
+    }, 'alice']]);
+  }
+
+  beat_eve_maul() {
+    this.say('eve', "Right, I can't read it. But I don't need to! Plain ElGamal has no seal. If I multiply c₂ by 100, the hidden number gets multiplied by 100 too. No key needed.");
+    this.actions([['Multiply c₂ by 100 →', async () => {
+      this.busy(true);
+      const before = this.pay.c2;
+      const r = JSON.parse(roleBridge.payment_maul(100));
+      await this.fly('tamper');
+      this.pay = { ...this.pay, c2: r.c2 };
+      this.payCard('Eve changed the letter', [['c₂ before Eve', shortNum(before), 'secret'],
+        ['c₂ now', 'c₂ × 100 mod p', 'secret'], ['c₁', r.c1_same ? 'untouched' : 'changed', 'sent']]);
+      this.next();
+    }, 'eve']]);
+  }
+
+  beat_bob_fooled() {
+    this.say('bob', 'A letter about the coins for Eve. Let me open it with my private key.');
+    this.actions([['Bob opens it →', () => {
+      const m = Number(JSON.parse(roleBridge.payment_open()).m);
+      this.moods.eve = 'happy'; this.moods.alice = 'surprised';
+      this.info('What Bob computes', [['Z = c₁ˣ mod p', 'same mask as before', 'secret'], ['c₂ that arrived', '(m × Z) × 100', 'sent'],
+        ['m = c₂ × Z⁻¹ mod p', `m × 100 = ${m.toLocaleString()}`, 'result'], ['warning for Bob', 'none', 'secret']]);
+      this.say('bob', `It says ${m.toLocaleString()} coins. Looks fine to me. Here you go, Eve!`);
+      this.actions([['Why did that work? →', () => {
+        this.say('eve', `Plain ElGamal is malleable: c₂ × 100 opens as m × 100. I changed Alice's number without reading it or knowing any key, and nothing warned Bob. The Super Lock adds a seal that catches this.`, 'happy', 'oops');
+        this.actions();
+      }, 'eve']]);
+    }, 'bob']]);
   }
 
   beat_eve_estimate() {
@@ -957,15 +1109,15 @@ class MissionScreen {
     if (this.won) return;
     this.won = true;
     const n = this.n;
-    const nextN = n < 5 ? n + 1 : null;
-    const canNext = nextN && S.unlocked.includes(nextN) && !(nextN === 5 && !S.have_hybrid);
+    const nextN = EVE_MISSIONS[EVE_MISSIONS.indexOf(n) + 1];
+    const canNext = nextN && eveUnlocked(nextN);
     const stars = starsFor(S.level.points);
     $('#win-slot').innerHTML = `<div class="win-overlay"><div class="win-card">
       <div class="win-check"><svg width="28" height="28" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#059669" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
       <h2>Mission complete</h2>${starsSVG(stars)}<p>${esc(LESSONS[n])}</p>
       <div class="row">${canNext ? `<a class="btn btn-good" href="#/mission/${nextN}">${nextN === 5 ? 'Bonus mission' : 'Next mission'} →</a>`
         : '<a class="btn btn-good" href="#/results">See your results →</a>'}
-        <a class="btn btn-ghost" href="#/missions">Missions</a></div></div></div>`;
+        <a class="btn btn-ghost" href="#/missions/eve">Missions</a></div></div></div>`;
     this.actions([]);
     $('#actions').innerHTML = '';
   }
@@ -976,28 +1128,38 @@ class MissionScreen {
 // ---------------------------------------------------------------------------
 function renderResults(view) {
   const data = JSON.parse(bridge.summary());
-  const total = Object.values(S.records).reduce((n, r) => n + (r ? starsFor(r.points) : 0), 0);
+  const all = starCount();
   const rate = data.rate;
   const rateText = rate >= 1e12 ? 'a trillion' : rate >= 1e6 ? `${(rate / 1e6).toFixed(1)} million` : Math.round(rate).toLocaleString();
-  view.innerHTML = `<div class="page-head"><div><p class="kicker">Your results</p><h1>You collected ${total} of 15 stars</h1></div>
+  view.innerHTML = `<div class="page-head"><div><p class="kicker">Your results</p><h1>You collected ${all.got} of ${all.total} stars</h1></div>
       <div class="head-actions"><a class="btn btn-ghost" href="#/missions">Missions</a><button class="btn btn-ghost" id="play-again">Play again</button></div></div>
-    <div class="results-grid">
-      <div class="card"><h3>How long would Eve need to try every key?</h3>
-        <p class="muted small">At ${rateText} tries per second${data.measured ? ', the speed this browser measured in Mission 3' : ', much faster than a laptop'}. The time axis is a log scale.</p>
-        <div class="chart" id="chart"></div></div>
-      <div class="card"><h3>What Eve learned</h3><div id="takeaways"></div></div>
-    </div>`;
-  $('#takeaways').innerHTML = [1, 2, 3, 4, 5].map((n) => {
+    <div class="card results-chart"><h3>How long would Eve need to try every key?</h3>
+      <p class="muted small">At ${rateText} tries per second${data.measured ? ', the speed this browser measured in Computer Power' : ', much faster than a laptop'}. The time axis is a log scale.</p>
+      <div class="chart" id="chart"></div></div>
+    <h2 class="results-sub">What you learned</h2>
+    <div class="results-roles" id="takeaways"></div>`;
+  const eve = EVE_MISSIONS.map((n) => {
     const r = S.records[n];
-    return `<div class="takeaway">${starsSVG(r ? starsFor(r.points) : 0)}<div><h4>${TITLES[n]}</h4><p>${LESSONS[n]}</p></div></div>`;
-  }).join('');
-  $('#play-again').onclick = () => { call('reset_game'); if (presenter) call('unlock_all'); location.hash = '#/missions'; };
+    return { stars: r ? starsFor(r.points) : 0, title: TITLES[n], lesson: LESSONS[n] };
+  });
+  const group = (role, rows) => `<div class="card role-results ${role}"><div class="role-results-head">${portrait(role, 'happy', 40)}
+      <p class="kicker takeaway-role ${role}">As ${NAMES[role]}</p></div>` + rows.map((t) =>
+    `<div class="takeaway">${starsSVG(t.stars)}<div><h4>${esc(t.title)}</h4><p>${esc(t.lesson)}</p></div></div>`).join('') + '</div>';
+  $('#takeaways').innerHTML = group('alice', roleTakeaways('alice')) + group('bob', roleTakeaways('bob')) + group('eve', eve);
+  $('#play-again').onclick = () => { resetProgress(); location.hash = '#/missions'; };
   drawChart($('#chart'), data);
   return null;
 }
 
+function resetProgress() {
+  /* Start over: Eve's missions in Python, Alice's and Bob's in roles.js. */
+  call('reset_game');
+  call('unlock_all');
+  resetRoleProgress();
+}
+
 function drawChart(box, data) {
-  const rows = data.rows.slice(0, 4);
+  const rows = data.rows.filter((r) => EVE_LEVELS.includes(r.number));
   const W = 760, H = 380, left = 150, right = 24, top = 34, bottom = 40;
   const vals = rows.map((r) => r.estimate.log10_seconds);
   const lo = Math.min(-1, Math.floor(Math.min(...vals.slice(0, 3))) - 1);
@@ -1071,7 +1233,7 @@ $('#copy-url').addEventListener('click', async () => {
 $('#presenter-toggle').addEventListener('click', () => {
   if (!bridge) return;
   presenter = !presenter;
-  if (presenter) call('unlock_all'); else call('reset_game');
+  if (!presenter) resetProgress();
   paintPresenter();
   toast(presenter ? 'Presenter mode: every mission is unlocked' : 'Presenter mode off: progress reset');
   route();
